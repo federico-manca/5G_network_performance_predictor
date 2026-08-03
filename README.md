@@ -31,6 +31,22 @@ The main goals of this project are to:
 
 ---
 
+## Notes
+
+# Cloning the Repository
+
+This project uses Git submodules. Clone it with:
+
+```bash
+git clone --recurse-submodules https://github.com/<your-user>/5G-Network-ML-Accelerator.git
+```
+
+If you have already cloned the repository:
+
+```bash
+git submodule update --init --recursive
+```
+
 ## Project Workflow
 
 ```text
