@@ -1,0 +1,3 @@
+[submodule "riscv_soc"]
+	path = riscv_soc
+	url = https://github.com/federico-manca/riscv_accel.git
