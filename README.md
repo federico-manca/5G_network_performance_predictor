@@ -179,11 +179,8 @@ Train and compare multiple Machine Learning models.
 
 Candidate models:
 
-- Random Forest
-- XGBoost
-- Decision Tree
 - Multi-Layer Perceptron
-- Support Vector Machine
+- CNN
 
 Evaluate using:
 
