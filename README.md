@@ -351,6 +351,29 @@ Compare:
 
 ---
 
+# NS-3 Notes
+
+Create nodes
+→ connect them
+→ install IPv4/UDP
+→ assign addresses
+→ install server and client
+→ schedule their start times
+→ execute the event-driven simulation
+
+Possible parameters for Dataset Creation:
+
+   Inputs:
+   UE distance
+   number of UEs
+   traffic offered
+   bandwidth
+   numerology
+   SINR
+
+   Target:
+   UE downlink throughput
+
 # Future Extensions
 
 Possible improvements include:
