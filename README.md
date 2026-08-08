@@ -374,6 +374,24 @@ Possible parameters for Dataset Creation:
    Target:
    UE downlink throughput
 
+   Possible Feature, Target:
+
+      X =
+   [
+      distance,
+      speed,
+      RSRP,
+      SINR,
+      CQI,
+      MCS,
+      number_of_UEs,
+      offered_load,
+      PRB_utilization
+   ]
+
+   y =
+      throughput
+
 # Future Extensions
 
 Possible improvements include:
