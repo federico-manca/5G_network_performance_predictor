@@ -7,7 +7,7 @@ from pathlib import Path
 NS3 = "../ns3/ns-3-dev/ns3"
 OUTPUT_FILE = "dataset.csv"
 
-NUM_EXPERIMENTS = 100
+NUM_EXPERIMENTS = 1000
 
 
 def run_simulation(
