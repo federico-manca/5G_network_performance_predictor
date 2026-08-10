@@ -26,7 +26,7 @@ The main goals of this project are to:
 - Train and compare multiple Machine Learning models.
 - Select and quantize the best-performing model.
 - Generate an FPGA accelerator using **QONNX2MDC**.
-- Integrate the accelerator into a custom RISC-V SoC.
+- Integrate the accelerator into a simple, custom RISC-V SoC.
 - Benchmark software and hardware inference performance.
 
 ---
