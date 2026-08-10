@@ -298,6 +298,23 @@ Compare:
 
 ---
 
+## Current Results 
+
+
+### Implementation
+
+- Functioning ns-3 script with simple 1-gnb-more-ues grid like implementation (myexample.cc).
+- Results are exported and saved in a dataset file though a simple, repetitive python scripts (ns3_caller.py).
+- The dataset is imported with pandas, preprocessing is applied with scikit-learn, the MLP is implemented and trained with QKeras. For now, 8-bit precision is used.
+- The model is exported to QONNX and then compiled with QONNX2MDC.
+- The QONNX2MDC modules are manually instantiated into a Vitis HLS top module (top.cpp) and synthetized. The interface is minimal, as the wrapper is manually implemented in SV.
+- A simple R32I RISCV SoC, with direct access to dmem and imem, access through a basic combinatorial interconnect to access the Memory Mapped peripheral. The HLS IP RTL files are wrapped with the accelerator_wrapper.sv file.
+- The architecture is simulated with Verilator.
+- Synthesis can be carried out with Yosis: it's not a spoiler that the critical path is bad.
+
+
+---
+
 # Repository Structure
 
 ```text
@@ -400,10 +417,7 @@ Possible improvements include:
 - Integration with Open5GS
 - Integration with OpenAirInterface
 - Multi-cell network simulations
-- Dynamic Partial Reconfiguration
 - DMA-based accelerator interface
-- Support for multiple FPGA platforms
-- Online learning on embedded hardware
 
 ---
 
@@ -422,4 +436,4 @@ By the end of the project, the repository will provide:
 
 # License
 
-This project is released under the MIT License.
+This project is released under the Apache License.
