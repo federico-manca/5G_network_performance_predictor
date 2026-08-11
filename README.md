@@ -434,6 +434,12 @@ By the end of the project, the repository will provide:
 
 ---
 
+# Authors 
+
+Federico Manca, PhD Candidate, Unica
+Sheharyar Ahmed, Master Student, PoliTo
+
+
 # License
 
 This project is released under the Apache License.
