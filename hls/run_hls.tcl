@@ -3,13 +3,15 @@
 # RTL lands in hls_build/solution1/syn/verilog (copy it to riscv_soc/riscv/rtl/hls_ip).
 
 set layers {Gemm_0 Relu_0 Gemm_1 Relu_1 Gemm_2}
+# MACs per cycle in Gemm_0/Gemm_1 (must divide 200)
+set unroll 20
 
 open_project -reset hls_build
 set_top top_vg
 
 add_files top.cpp -cflags "-I."
 foreach l $layers {
-    add_files $l/$l.cpp -cflags "-I. -I$l"
+    add_files $l/$l.cpp -cflags "-I. -I$l -DGEMM_UNROLL=$unroll"
 }
 
 open_solution -reset solution1

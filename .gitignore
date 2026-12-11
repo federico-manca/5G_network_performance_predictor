@@ -1,3 +1,4 @@
 ml/results
 hls/hls_build/
 __pycache__/
+*.log
