@@ -26,10 +26,20 @@ jobs:
       - name: Firmware inputs and testbench match the golden model
         run: |
           for w in $(grep '^inputs' golden.txt | grep -o '0x[0-9a-f]*'); do
-            grep -q "= ${w}u;" riscv_soc/riscv/firmware/main_pred.c || { echo "missing input $w"; exit 1; }
+            grep -q "${w}u," riscv_soc/riscv/firmware/main_pred.c || { echo "missing input $w"; exit 1; }
           done
           word=$(grep -o 'word = 0x[0-9a-f]*' golden.txt | cut -d' ' -f3 | cut -c3-)
           grep -q "32'h${word};" riscv_soc/riscv/sim/tb_soc.sv || { echo "tb_soc.sv does not expect 0x$word"; exit 1; }
 
+      - name: Software-baseline weights match hls/
+        run: |
+          python3 ml/scripts/export_c_weights.py hls > weights.h
+          diff -q weights.h riscv_soc/riscv/firmware/weights.h
+
       - name: SoC simulation (firmware + Verilator)
-        run: make -C riscv_soc/riscv sim
+        run: |
+          set -o pipefail  # default shell has no pipefail: tee would hide a FAIL
+          make -C riscv_soc/riscv sim | tee sim.log
+
+      - name: Cycle counts
+        run: grep -E "MARK|PASS" sim.log >> "$GITHUB_STEP_SUMMARY"
