@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  soc-sim:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install RISC-V toolchain and Python deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-riscv64-unknown-elf python3-numpy python3-pandas
+
+      # apt Verilator (5.020) segfaults with --timing: use OSS CAD Suite's
+      - uses: YosysHQ/setup-oss-cad-suite@v3
+
+      - name: Golden model self-check
+        run: python3 ml/scripts/golden_model.py hls --row 0 dataset.csv | tee golden.txt
+
+      - name: Firmware inputs and testbench match the golden model
+        run: |
+          for w in $(grep '^inputs' golden.txt | grep -o '0x[0-9a-f]*'); do
+            grep -q "= ${w}u;" riscv_soc/riscv/firmware/main_pred.c || { echo "missing input $w"; exit 1; }
+          done
+          word=$(grep -o 'word = 0x[0-9a-f]*' golden.txt | cut -d' ' -f3 | cut -c3-)
+          grep -q "32'h${word};" riscv_soc/riscv/sim/tb_soc.sv || { echo "tb_soc.sv does not expect 0x$word"; exit 1; }
+
+      - name: SoC simulation (firmware + Verilator)
+        run: make -C riscv_soc/riscv sim
