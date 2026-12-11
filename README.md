@@ -1,445 +1,118 @@
-# 5G Network ML Accelerator
+# 5G Network Performance Predictor
 
-> End-to-end hardware/software co-design project for predicting 5G network performance using Machine Learning and accelerating inference on an FPGA integrated into a custom RISC-V SoC.
+[![CI](https://github.com/federico-manca/5G_network_performance_predictor/actions/workflows/ci.yml/badge.svg)](https://github.com/federico-manca/5G_network_performance_predictor/actions/workflows/ci.yml)
+[![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 
-## Overview
+This project predicts per-UE 5G downlink throughput from cell and link parameters. It covers the full path from simulation to silicon:
+ns-3 5G-LENA simulation → dataset → 8-bit quantized MLP → HLS accelerator → custom RV32I RISC-V SoC, verified bit-exact in CI.
 
-Modern 5G and future 6G networks generate massive amounts of telemetry data that can be exploited to optimize network operation. This project investigates the use of Machine Learning to predict network performance from network Key Performance Indicators (KPIs), followed by the deployment of the trained model as an FPGA accelerator integrated into a custom RISC-V System-on-Chip.
+```mermaid
+flowchart LR
+    A["ns-3 + 5G-LENA<br/>myexample.cc"] -->|ns3_caller.py| B[("dataset.csv<br/>1023 runs")]
+    B --> C["QKeras MLP<br/>7-200-200-1, int8"]
+    C -->|QONNX| D[QONNX2MDC]
+    D --> E["Vitis HLS<br/>hls/"]
+    E -->|Verilog| F["RV32I SoC<br/>riscv_soc/"]
+    C -.->|golden_model.py| G["bit-exact<br/>numpy model"]
+    G -.->|expected results| F
+```
 
-The project combines:
+## Results
 
-- Telecommunications
-- Machine Learning
-- FPGA Design
-- High-Level Synthesis
-- Embedded Systems
-- Hardware/Software Co-Design
+All figures come from the CI run on every push: Verilator simulation of the full SoC running `riscv_soc/riscv/firmware/main_pred.c`.
 
----
+| | |
+|---|---|
+| Accelerator latency, mean over 1023 rows (incl. MMIO writes and polling) | **2,362 cycles** (23.6 µs at 100 MHz) |
+| Same network in software on the RV32I core (no M extension) | 2,633,930 cycles |
+| Speedup | **~1,100x** |
+| Accelerator vs. golden model | bit-exact on all 1023 rows |
+| Prediction error, held-out test split (QKeras) | MAE 4.30 Mbps (mean-predictor baseline: 27.5 Mbps) |
+| Prediction error of the hardware, all 1023 rows (train + test) | MAE 2.04 Mbps |
 
-## Objectives
+Vitis HLS 2022.2 estimate for the accelerator, Kria KV260 part (`xck26-sfvc784-2LV-c`) at 100 MHz: 2,224 cycles, 20 BRAM, 161 DSP, 5.2k FF, 8.9k LUT (under 13% of the device).
 
-The main goals of this project are to:
+The speedup is against a non-pipelined core without a hardware multiplier, so it is an upper bound: an RV32IM core would narrow it.
 
-- Simulate realistic 5G network scenarios using **ns-3**.
-- Generate a dataset containing network KPIs under different operating conditions.
-- Train and compare multiple Machine Learning models.
-- Select and quantize the best-performing model.
-- Generate an FPGA accelerator using **QONNX2MDC**.
-- Integrate the accelerator into a simple, custom RISC-V SoC.
-- Benchmark software and hardware inference performance.
+## Quickstart
 
----
-
-## Notes
-
-# Cloning the Repository
-
-This project uses Git submodules. Clone it with:
+Requirements: `riscv64-unknown-elf-gcc`, Verilator 5.050 or newer (the Ubuntu 24.04 package, 5.020, segfaults; [OSS CAD Suite](https://github.com/YosysHQ/oss-cad-suite-build) works), Python 3 with numpy and pandas.
 
 ```bash
-git clone --recurse-submodules https://github.com/<your-user>/5G-Network-ML-Accelerator.git
+git clone --recurse-submodules https://github.com/federico-manca/5G_network_performance_predictor.git
+cd 5G_network_performance_predictor
+python3 ml/scripts/golden_model.py hls --eval dataset.csv   # bit-exact model of the accelerator
+make -C riscv_soc/riscv sim                                  # firmware + RTL simulation, ~15 s
 ```
 
-If you have already cloned the repository:
+The simulation prints cycle markers and ends with `PASS: debug_result = 0x0050d9c0` (row 0: 80.85 Mbps predicted, 78.71 Mbps measured).
 
-```bash
-git submodule update --init --recursive
-```
+## How it works
 
-## Project Workflow
+**Dataset.** `ns3_files/myexample.cc` simulates one gNB serving 1 to 10 UEs with one UDP downlink flow each (1 Gbps offered, which saturates the cell), for 1 s. `ml/scripts/ns3_caller.py` sweeps the parameters at random and appends one row per run to `dataset.csv`:
+
+| Feature | Range |
+|---|---|
+| `ue_count` | 1 – 10 |
+| `ue_distance_m` | 20 – 200 m |
+| `tx_power_dbm` | 20 – 35 dBm |
+| `frequency_hz` | 3.5, 3.7, 28 GHz |
+| `bandwidth_hz` | 20, 50, 100 MHz |
+| `numerology` | 0, 1, 2 |
+| `shadowing` | on / off |
+
+The target is `throughput_mbps`, the mean per-UE downlink throughput. `delay_ms` and `packet_loss_percent` are also recorded, but they are not used as inputs because they are outcomes of the same run.
+
+**Model.** `ml/scripts/model.ipynb` standardizes the 7 features (`hls/scaler.json`), trains a QKeras MLP (7 → 200 → 200 → 1, ReLU, 8-bit weights) and exports it to QONNX.
+
+**Accelerator.** QONNX2MDC turns the QONNX graph into one HLS streaming function per layer (`hls/Gemm_*`, `hls/Relu_*`). `hls/top.cpp` chains them in a DATAFLOW region with an `ap_memory` input and an `ap_ctrl_hs` handshake. The two 200-wide layers compute 20 multiply-accumulates per cycle (`set unroll` in `hls/run_hls.tcl`).
+
+**SoC.** The [`riscv_soc`](https://github.com/federico-manca/riscv_accel) submodule holds a single-cycle RV32I core with the accelerator as a memory-mapped peripheral at `0x4000_0000`. The firmware runs the accelerator on every dataset row, checks each result against the golden model, and runs the same network in bit-exact fixed-point C on the CPU for comparison.
+
+**Verification.** `ml/scripts/golden_model.py` reproduces the accelerator's fixed-point arithmetic exactly, reading the types and weights from `hls/`. CI checks that:
+
+- the firmware's weights (`weights.h`) and dataset rows (`dataset_rows.h`) are regenerated from `hls/` without differences;
+- the SoC output matches the golden model on all 1023 rows;
+- hardware and software agree on row 0.
+
+## Regenerating everything
+
+| Step | Command | Tools |
+|---|---|---|
+| Dataset | copy `ns3_files/myexample.cc` into ns-3 with the `CMakeLists.txt` entry, then `python3 ml/scripts/ns3_caller.py` | ns-3-dev + 5G-LENA (`contrib/nr`) |
+| Training + QONNX export | run `ml/scripts/model.ipynb` | TensorFlow 2.13, QKeras, QONNX |
+| HLS layers | `python qonnx2mdc.py model.onnx <outdir>`, copy the layers to `hls/` | QONNX2MDC |
+| RTL | `cd hls && vitis_hls -f run_hls.tcl`, copy `hls_build/solution1/syn/verilog/*` to `riscv_soc/riscv/rtl/hls_ip/` | Vitis HLS 2022.2 |
+| Firmware headers | `python3 ml/scripts/export_c_weights.py hls > riscv_soc/riscv/firmware/weights.h`<br/>`python3 ml/scripts/golden_model.py hls --c-rows dataset.csv > riscv_soc/riscv/firmware/dataset_rows.h` | Python 3 |
+
+## Repository structure
 
 ```text
-                 ns-3 Simulation
-                        │
-                        ▼
-             Synthetic Dataset Generation
-                        │
-                        ▼
-                Data Preprocessing
-                        │
-                        ▼
-              Machine Learning Training
-                        │
-                        ▼
-                 Model Evaluation
-                        │
-                        ▼
-              Quantization (QONNX)
-                        │
-                        ▼
-       FPGA Accelerator Generation
-               (QONNX2MDC)
-                        │
-                        ▼
-      Integration into RISC-V SoC
-                        │
-                        ▼
-           Embedded Inference
-                        │
-                        ▼
-          Performance Evaluation
+.
+├── dataset.csv              ns-3 dataset (1023 runs)
+├── ns3_files/               ns-3 scenario and its CMake entry
+├── ml/scripts/
+│   ├── ns3_caller.py        parameter sweep -> dataset.csv
+│   ├── model.ipynb          training, quantization, QONNX export
+│   ├── golden_model.py      bit-exact numpy model of the accelerator
+│   └── export_c_weights.py  int8 weights for the software baseline
+├── hls/                     QONNX2MDC layers, top.cpp, run_hls.tcl, scaler.json
+├── riscv_soc/               submodule: RV32I SoC, wrapper, firmware, testbench
+└── .github/workflows/ci.yml
 ```
 
----
+## Limitations
 
-# Development Roadmap
+- Simulation only: the design has not yet been run on an FPGA board.
+- The dataset is small and simple: one cell, 1-second runs, 1023 samples.
+- The CPU is single-cycle without the M extension, so the speedup is optimistic (see above).
+- The Yosys synthesis flow in `riscv_soc` stops at `peripheral_interconnect.sv`.
 
-## Phase 1 – Background Study
+## Authors
 
-Before starting the implementation, review the following topics.
+- Federico Manca, PhD candidate, University of Cagliari
+- Sheharyar Ahmed, MSc student, Politecnico di Torino
 
-### Telecommunications
+## License
 
-- 5G Architecture
-- Radio Access Network (RAN)
-- 5G Core
-- Quality of Service (QoS)
-- Network KPIs
-- Congestion Management
-- Scheduling Algorithms
-
-### Machine Learning
-
-- Classification
-- Regression
-- Feature Engineering
-- Model Evaluation
-- Quantization
-- ONNX
-- QONNX
-
-### FPGA Design
-
-- FPGA Architecture
-- High-Level Synthesis
-- Hardware Accelerators
-- Fixed-Point Arithmetic
-
-### Embedded Systems
-
-- RISC-V ISA
-- APB Bus
-- Memory-Mapped Peripherals
-- Bare-Metal Programming
-
----
-
-## Phase 2 – Dataset Generation
-
-Generate synthetic datasets using **ns-3** by simulating different 5G network conditions.
-
-Example simulation parameters:
-
-- Number of users
-- User mobility
-- Traffic load
-- Channel conditions
-- Scheduling policy
-- Cell bandwidth
-
-Extract relevant KPIs, including:
-
-- Number of Users
-- Throughput
-- Latency
-- Packet Loss
-- Jitter
-- SINR
-- CQI
-- Resource Block Utilization
-- Cell Load
-
-Store all collected data in CSV format.
-
----
-
-## Phase 3 – Data Exploration
-
-Perform the following preprocessing tasks:
-
-- Data Cleaning
-- Normalization
-- Feature Engineering
-- Correlation Analysis
-- Outlier Detection
-
-Generate visualizations such as:
-
-- Histograms
-- Scatter Plots
-- Correlation Matrix
-- Feature Importance
-
----
-
-## Phase 4 – Machine Learning
-
-Train and compare multiple Machine Learning models.
-
-Candidate models:
-
-- Multi-Layer Perceptron
-- CNN
-
-Evaluate using:
-
-### Classification
-
-- Accuracy
-- Precision
-- Recall
-- F1-score
-
-### Regression
-
-- Mean Absolute Error (MAE)
-- Root Mean Square Error (RMSE)
-- R² Score
-
----
-
-## Phase 5 – Model Optimization
-
-Select the most suitable model by considering:
-
-- Prediction Accuracy
-- Computational Complexity
-- FPGA Suitability
-
-Export the selected model to ONNX.
-
-Convert the model into QONNX.
-
-Apply quantization using different precisions, such as:
-
-- INT8
-- INT4
-- Mixed Precision
-
----
-
-## Phase 6 – FPGA Accelerator Generation
-
-Generate a hardware accelerator using **QONNX2MDC**.
-
-Workflow:
-
-```text
-PyTorch
-   │
-   ▼
- ONNX
-   │
-   ▼
-QONNX
-   │
-   ▼
-QONNX2MDC
-   │
-   ▼
-Vitis HLS
-   │
-   ▼
- RTL
-   │
-   ▼
-Bitstream
-```
-
-Evaluate:
-
-- Resource Utilization
-- Latency
-- Throughput
-- Maximum Clock Frequency
-
----
-
-## Phase 7 – RISC-V SoC Integration
-
-Integrate the generated accelerator into a custom RISC-V System-on-Chip.
-
-The accelerator will be exposed as a memory-mapped peripheral, allowing software running on the processor to:
-
-- Load network features
-- Configure the accelerator
-- Start inference
-- Read prediction results
-- Compare hardware and software outputs
-
----
-
-## Phase 8 – Performance Evaluation
-
-Benchmark the complete system.
-
-### Software Implementation
-
-Measure:
-
-- Execution Time
-- CPU Utilization
-
-### Hardware Accelerator
-
-Measure:
-
-- Inference Latency
-- FPGA Resource Utilization
-- Maximum Operating Frequency
-
-Compare:
-
-- Speedup
-- Prediction Accuracy
-- Resource Efficiency
-- Performance per Watt
-
----
-
-## Current Results 
-
-
-### Implementation
-
-- Functioning ns-3 script with simple 1-gnb-more-ues grid like implementation (myexample.cc).
-- Results are exported and saved in a dataset file though a simple, repetitive python scripts (ns3_caller.py).
-- The dataset is imported with pandas, preprocessing is applied with scikit-learn, the MLP is implemented and trained with QKeras. For now, 8-bit precision is used.
-- The model is exported to QONNX and then compiled with QONNX2MDC.
-- The QONNX2MDC modules are manually instantiated into a Vitis HLS top module (top.cpp) and synthetized. The interface is minimal, as the wrapper is manually implemented in SV.
-- A simple R32I RISCV SoC, with direct access to dmem and imem, access through a basic combinatorial interconnect to access the Memory Mapped peripheral. The HLS IP RTL files are wrapped with the accelerator_wrapper.sv file.
-- The architecture is simulated with Verilator.
-- Synthesis can be carried out with Yosis: it's not a spoiler that the critical path is bad.
-
-
----
-
-# Repository Structure
-
-```text
-5G-Network-ML-Accelerator/
-
-├── docs/
-│   ├── architecture.md
-│   ├── report.pdf
-│   └── figures/
-│
-├── ns3/
-│   ├── simulations/
-│   ├── scripts/
-│   └── datasets/
-│
-├── preprocessing/
-│   ├── cleaning.py
-│   ├── feature_engineering.py
-│   └── visualization.py
-│
-├── ml/
-│   ├── train.py
-│   ├── evaluate.py
-│   ├── export_onnx.py
-│   ├── models/
-│   └── checkpoints/
-│
-├── qonnx/
-│   ├── quantization/
-│   └── model.qonnx
-│
-├── accelerator/
-│   ├── qonnx2mdc/
-│   ├── hls/
-│   ├── rtl/
-│   └── synthesis_reports/
-│
-├── riscv_soc/
-│   ├── cpu/
-│   ├── bus/
-│   ├── peripherals/
-│   ├── firmware/
-│   └── testbench/
-│
-├── benchmarks/
-│
-├── results/
-│
-└── README.md
-```
-
----
-
-# NS-3 Notes
-
-Create nodes
-→ connect them
-→ install IPv4/UDP
-→ assign addresses
-→ install server and client
-→ schedule their start times
-→ execute the event-driven simulation
-
-Possible parameters for Dataset Creation:
-
-   Inputs:
-   UE distance
-   number of UEs
-   traffic offered
-   bandwidth
-   numerology
-   SINR
-
-   Target:
-   UE downlink throughput
-
-   Possible Feature, Target:
-
-      X =
-   [
-      distance,
-      speed,
-      RSRP,
-      SINR,
-      CQI,
-      MCS,
-      number_of_UEs,
-      offered_load,
-      PRB_utilization
-   ]
-
-   y =
-      throughput
-
-# Future Extensions
-
-Possible improvements include:
-
-- Reinforcement Learning for dynamic network optimization
-- Integration with Open5GS
-- Integration with OpenAirInterface
-- Multi-cell network simulations
-- DMA-based accelerator interface
-
----
-
-# Expected Outcomes
-
-By the end of the project, the repository will provide:
-
-- A realistic synthetic 5G network dataset generated with ns-3
-- Multiple trained Machine Learning models for network performance prediction
-- A quantized neural network suitable for FPGA deployment
-- An FPGA accelerator automatically generated through QONNX2MDC
-- A custom RISC-V SoC capable of executing hardware-accelerated inference
-- A comparison between CPU-only and FPGA-accelerated execution
-
----
-
-# Authors 
-
-Federico Manca, PhD Candidate, Unica
-Sheharyar Ahmed, Master Student, PoliTo
-
-
-# License
-
-This project is released under the Apache License.
+Apache License 2.0, see [LICENSE](LICENSE).
