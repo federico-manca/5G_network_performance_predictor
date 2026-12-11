@@ -65,7 +65,7 @@ The target is `throughput_mbps`, the mean per-UE downlink throughput. `delay_ms`
 
 **Model.** `ml/scripts/model.ipynb` standardizes the 7 features (`hls/scaler.json`), trains a QKeras MLP (7 → 200 → 200 → 1, ReLU, 8-bit weights) and exports it to QONNX.
 
-**Accelerator.** QONNX2MDC turns the QONNX graph into one HLS streaming function per layer (`hls/Gemm_*`, `hls/Relu_*`). `hls/top.cpp` chains them in a DATAFLOW region with an `ap_memory` input and an `ap_ctrl_hs` handshake. The two 200-wide layers compute 20 multiply-accumulates per cycle (`set unroll` in `hls/run_hls.tcl`).
+**Accelerator.** [QONNX2MDC](https://github.com/mdc-suite/qonnx2mdc) turns the QONNX graph into one HLS streaming function per layer (`hls/Gemm_*`, `hls/Relu_*`). `hls/top.cpp` chains them in a DATAFLOW region with an `ap_memory` input and an `ap_ctrl_hs` handshake. The two 200-wide layers compute 20 multiply-accumulates per cycle (`set unroll` in `hls/run_hls.tcl`).
 
 **SoC.** The [`riscv_soc`](https://github.com/federico-manca/riscv_accel) submodule holds a single-cycle RV32I core with the accelerator as a memory-mapped peripheral at `0x4000_0000`. The firmware runs the accelerator on every dataset row, checks each result against the golden model, and runs the same network in bit-exact fixed-point C on the CPU for comparison.
 
@@ -81,7 +81,7 @@ The target is `throughput_mbps`, the mean per-UE downlink throughput. `delay_ms`
 |---|---|---|
 | Dataset | copy `ns3_files/myexample.cc` into ns-3 with the `CMakeLists.txt` entry, then `python3 ml/scripts/ns3_caller.py` | ns-3-dev + 5G-LENA (`contrib/nr`) |
 | Training + QONNX export | run `ml/scripts/model.ipynb` | TensorFlow 2.13, QKeras, QONNX |
-| HLS layers | `python qonnx2mdc.py model.onnx <outdir>`, copy the layers to `hls/` | QONNX2MDC |
+| HLS layers | `python qonnx2mdc.py model.onnx <outdir>`, copy the layers to `hls/` | [QONNX2MDC](https://github.com/mdc-suite/qonnx2mdc) |
 | RTL | `cd hls && vitis_hls -f run_hls.tcl`, copy `hls_build/solution1/syn/verilog/*` to `riscv_soc/riscv/rtl/hls_ip/` | Vitis HLS 2022.2 |
 | Firmware headers | `python3 ml/scripts/export_c_weights.py hls > riscv_soc/riscv/firmware/weights.h`<br/>`python3 ml/scripts/golden_model.py hls --c-rows dataset.csv > riscv_soc/riscv/firmware/dataset_rows.h` | Python 3 |
 
